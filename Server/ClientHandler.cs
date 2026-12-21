@@ -6,33 +6,34 @@ using Server.SystemOperations;
 
 namespace Server;
 
+// Opslužuje jednog klijenta. Radi u svojoj niti.
 public class ClientHandler
 {
-    private readonly Socket soket;
-    private readonly JsonNetworkSerializer serializer;
-    private int zatvoren = 0;
-    private Korisnik? prijavljeniKorisnik;
+    private Socket soket;
+    private JsonNetworkSerializer serializer;
+    private bool zatvoren = false;
+    private object brava = new object();
 
-    // Jedan korisnik ne može biti prijavljen na dva klijenta istovremeno
-    private static readonly HashSet<int> aktivniKorisnici = [];
-    private static readonly object bravaKorisnika = new();
+    // Korisnik koji se prijavio sa ovog klijenta (null ako je gost)
+    private Korisnik prijavljeniKorisnik = null;
 
-    public string Adresa { get; }
+    public string Adresa { get; private set; }
 
-    public event Action<ClientHandler>? Odjavljen;
-    public event Action<string>? NovaPoruka;
+    public event Action<ClientHandler> Odjavljen;
+    public event Action<string> NovaPoruka;
 
     public ClientHandler(Socket soket)
     {
         this.soket = soket;
         serializer = new JsonNetworkSerializer(soket);
-        Adresa = soket.RemoteEndPoint?.ToString() ?? "nepoznato";
+        Adresa = soket.RemoteEndPoint.ToString();
     }
 
     public void Obradi()
     {
         try
         {
+            // Odmah po povezivanju šaljemo poruku i opcije
             serializer.Posalji(Response.Uspeh(Opcije.ZaGosta(), "Uspešno ste povezani na server."));
 
             while (true)
@@ -40,14 +41,17 @@ public class ClientHandler
                 Request zahtev = serializer.Primi<Request>();
 
                 if (zahtev.Operacija == Operation.Kraj)
+                {
                     break;
+                }
 
-                serializer.Posalji(ObradiZahtev(zahtev));
+                Response odgovor = ObradiZahtev(zahtev);
+                serializer.Posalji(odgovor);
             }
         }
         catch (Exception)
         {
-            // Klijent je prekinuo vezu ili je server zaustavljen
+            // Klijent je ugasio aplikaciju ili je server zaustavljen
         }
         finally
         {
@@ -59,107 +63,125 @@ public class ClientHandler
     {
         try
         {
-            return zahtev.Operacija switch
+            switch (zahtev.Operacija)
             {
-                Operation.VratiTrke => Response.Uspeh(Controller.Instanca.VratiSlobodnaMesta()),
-                Operation.KreirajPrijavu => Response.Uspeh(
-                    Controller.Instanca.KreirajPrijavu(Procitaj<Prijava>(zahtev), prijavljeniKorisnik),
-                    "Prijava je uspešno kreirana."),
-                Operation.VratiPrijave => Response.Uspeh(
-                    Controller.Instanca.VratiPrijave(Procitaj<PretragaPrijavaDto>(zahtev))),
-                Operation.Registracija => Registracija(zahtev),
-                Operation.Login => Login(zahtev),
-                Operation.Logout => Logout(),
-                Operation.VratiMojePrijave => Response.Uspeh(
-                    Controller.Instanca.VratiPrijaveKorisnika(ZahtevajPrijavu())),
-                Operation.IzmeniPrijavu => Response.Uspeh(
-                    Controller.Instanca.IzmeniPrijavu(Procitaj<Prijava>(zahtev), ZahtevajPrijavu()),
-                    "Prijava je uspešno izmenjena."),
-                Operation.OtkaziPrijavu => OtkaziPrijavu(zahtev),
-                _ => Response.Greska($"Operacija {zahtev.Operacija} nije podržana.")
-            };
+                case Operation.VratiTrke:
+                    return Response.Uspeh(Controller.Instance.VratiSlobodnaMesta());
+
+                case Operation.KreirajPrijavu:
+                {
+                    Prijava prijava = JsonNetworkSerializer.ProcitajTip<Prijava>(zahtev.Argument);
+                    Prijava kreirana = Controller.Instance.KreirajPrijavu(prijava, prijavljeniKorisnik);
+                    return Response.Uspeh(kreirana, "Prijava je uspešno kreirana.");
+                }
+
+                case Operation.VratiPrijave:
+                {
+                    PretragaPrijavaDto pretraga = JsonNetworkSerializer.ProcitajTip<PretragaPrijavaDto>(zahtev.Argument);
+                    return Response.Uspeh(Controller.Instance.VratiPrijave(pretraga));
+                }
+
+                case Operation.Registracija:
+                {
+                    RegistracijaDto podaci = JsonNetworkSerializer.ProcitajTip<RegistracijaDto>(zahtev.Argument);
+                    Korisnik novi = Controller.Instance.Registruj(podaci);
+                    Javi("Registrovan je korisnik " + novi.Username + ".");
+                    return Response.Uspeh(novi, "Registracija je uspešna.");
+                }
+
+                case Operation.Login:
+                {
+                    LoginDto podaci = JsonNetworkSerializer.ProcitajTip<LoginDto>(zahtev.Argument);
+                    prijavljeniKorisnik = Controller.Instance.Login(podaci);
+                    Javi("Korisnik " + prijavljeniKorisnik.Username + " se prijavio.");
+                    return Response.Uspeh(prijavljeniKorisnik, "Dobro došli, " + prijavljeniKorisnik.Gradjanin.Ime + "!");
+                }
+
+                case Operation.Logout:
+                    ProveriDaJePrijavljen();
+                    Javi("Korisnik " + prijavljeniKorisnik.Username + " se odjavio.");
+                    prijavljeniKorisnik = null;
+                    return Response.Uspeh(null, "Uspešno ste se odjavili.");
+
+                case Operation.VratiMojePrijave:
+                    ProveriDaJePrijavljen();
+                    return Response.Uspeh(Controller.Instance.VratiPrijaveKorisnika(prijavljeniKorisnik));
+
+                case Operation.IzmeniPrijavu:
+                {
+                    ProveriDaJePrijavljen();
+                    Prijava izmena = JsonNetworkSerializer.ProcitajTip<Prijava>(zahtev.Argument);
+                    Prijava izmenjena = Controller.Instance.IzmeniPrijavu(izmena, prijavljeniKorisnik);
+                    return Response.Uspeh(izmenjena, "Prijava je uspešno izmenjena.");
+                }
+
+                case Operation.OtkaziPrijavu:
+                {
+                    ProveriDaJePrijavljen();
+                    int prijavaId = JsonNetworkSerializer.ProcitajTip<int>(zahtev.Argument);
+                    Controller.Instance.OtkaziPrijavu(prijavaId, prijavljeniKorisnik);
+                    return Response.Uspeh(null, "Prijava je otkazana.");
+                }
+
+                default:
+                    return Response.Greska("Nepoznata operacija.");
+            }
         }
         catch (PoslovniIzuzetak ex)
         {
+            // Prekršeno pravilo (npr. nema mesta) - poruku šaljemo korisniku
             return Response.Greska(ex.Message);
         }
         catch (Exception ex)
         {
-            NovaPoruka?.Invoke($"Greška kod klijenta {Adresa}: {ex.Message}");
+            // Neočekivana greška (npr. baza nije dostupna) - detalje pišemo u log servera
+            Javi("Greška kod klijenta " + Adresa + ": " + ex.Message);
             return Response.Greska("Došlo je do greške na serveru. Pokušajte ponovo.");
         }
     }
 
-    private Response Registracija(Request zahtev)
-    {
-        Korisnik korisnik = Controller.Instanca.Registruj(Procitaj<RegistracijaDto>(zahtev));
-        NovaPoruka?.Invoke($"Registrovan je korisnik {korisnik.Username}.");
-        return Response.Uspeh(korisnik, "Registracija je uspešna. Sada se možete prijaviti na sistem.");
-    }
-
-    private Response Login(Request zahtev)
-    {
-        if (prijavljeniKorisnik != null)
-            throw new PoslovniIzuzetak("Već ste prijavljeni na sistem.");
-
-        Korisnik korisnik = Controller.Instanca.Login(Procitaj<LoginDto>(zahtev));
-
-        lock (bravaKorisnika)
-        {
-            if (!aktivniKorisnici.Add(korisnik.KorisnikId))
-                throw new PoslovniIzuzetak("Korisnik je već prijavljen na drugom klijentu.");
-        }
-
-        prijavljeniKorisnik = korisnik;
-        NovaPoruka?.Invoke($"Korisnik {korisnik.Username} se prijavio ({Adresa}).");
-
-        var rezultat = new LoginRezultatDto { Korisnik = korisnik, Opcije = Opcije.ZaKorisnika() };
-        return Response.Uspeh(rezultat, $"Dobro došli, {korisnik.Gradjanin.Ime}!");
-    }
-
-    private Response Logout()
-    {
-        Korisnik korisnik = ZahtevajPrijavu();
-        OdjaviKorisnika();
-        NovaPoruka?.Invoke($"Korisnik {korisnik.Username} se odjavio.");
-        return Response.Uspeh(Opcije.ZaGosta(), "Uspešno ste se odjavili.");
-    }
-
-    private Response OtkaziPrijavu(Request zahtev)
-    {
-        Prijava prijava = Procitaj<Prijava>(zahtev);
-        Controller.Instanca.OtkaziPrijavu(prijava.PrijavaId, ZahtevajPrijavu());
-        return Response.Uspeh(poruka: "Prijava je otkazana.");
-    }
-
-    private Korisnik ZahtevajPrijavu()
-        => prijavljeniKorisnik ?? throw new PoslovniIzuzetak("Morate biti prijavljeni na sistem.");
-
-    private void OdjaviKorisnika()
+    // Klijent ne šalje ko je on - server to zna iz polja prijavljeniKorisnik
+    private void ProveriDaJePrijavljen()
     {
         if (prijavljeniKorisnik == null)
-            return;
-
-        lock (bravaKorisnika) aktivniKorisnici.Remove(prijavljeniKorisnik.KorisnikId);
-        prijavljeniKorisnik = null;
+        {
+            throw new PoslovniIzuzetak("Morate biti prijavljeni na sistem.");
+        }
     }
-
-    private static T Procitaj<T>(Request zahtev) where T : class
-        => JsonNetworkSerializer.ProcitajTip<T>(zahtev.Argument)
-           ?? throw new PoslovniIzuzetak("Zahtev ne sadrži potrebne podatke.");
 
     public void Zatvori()
     {
-        // Zatvori se može pozvati i iz handlera i iz servera, a izvršava se samo prvi put
-        if (Interlocked.Exchange(ref zatvoren, 1) == 1)
-            return;
+        // Zatvori se može pozvati dva puta (iz ove niti i iz servera), a treba samo jednom
+        lock (brava)
+        {
+            if (zatvoren)
+            {
+                return;
+            }
+            zatvoren = true;
+        }
 
-        OdjaviKorisnika();
-
-        try { soket.Shutdown(SocketShutdown.Both); } catch { }
+        try
+        {
+            soket.Shutdown(SocketShutdown.Both);
+        }
+        catch
+        {
+        }
         serializer.Zatvori();
         soket.Close();
 
-        Odjavljen?.Invoke(this);
+        if (Odjavljen != null)
+        {
+            Odjavljen(this);
+        }
+    }
+
+    private void Javi(string poruka)
+    {
+        if (NovaPoruka != null)
+        {
+            NovaPoruka(poruka);
+        }
     }
 }

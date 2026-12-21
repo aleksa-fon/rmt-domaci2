@@ -1,6 +1,6 @@
 namespace Common.Communication;
 
-// Opcije koje server šalje klijentu, a klijent od njih pravi meni
+// Nazivi opcija menija
 public static class Opcije
 {
     public const string SlobodnaMesta = "Pregled slobodnih mesta";
@@ -11,9 +11,26 @@ public static class Opcije
     public const string MojePrijave = "Moje prijave";
     public const string Logout = "Odjavljivanje";
 
-    public static List<string> ZaGosta() =>
-        [SlobodnaMesta, PrijavaNaTrku, PregledPrijava, Registracija, Login];
+    // Opcije koje server šalje klijentu odmah po povezivanju
+    public static List<string> ZaGosta()
+    {
+        List<string> opcije = new List<string>();
+        opcije.Add(SlobodnaMesta);
+        opcije.Add(PrijavaNaTrku);
+        opcije.Add(PregledPrijava);
+        opcije.Add(Registracija);
+        opcije.Add(Login);
+        return opcije;
+    }
 
-    public static List<string> ZaKorisnika() =>
-        [SlobodnaMesta, PrijavaNaTrku, MojePrijave, Logout];
+    // Opcije za korisnika koji se prijavio na sistem
+    public static List<string> ZaKorisnika()
+    {
+        List<string> opcije = new List<string>();
+        opcije.Add(SlobodnaMesta);
+        opcije.Add(PrijavaNaTrku);
+        opcije.Add(MojePrijave);
+        opcije.Add(Logout);
+        return opcije;
+    }
 }

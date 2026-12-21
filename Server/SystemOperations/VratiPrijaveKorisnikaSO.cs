@@ -2,12 +2,12 @@ using Common.Domain;
 
 namespace Server.SystemOperations;
 
-// Sve aktivne prijave prijavljenog korisnika (i one koje je napravio kao gost, sa istim JMBG-om)
+// Sve aktivne prijave prijavljenog korisnika
 public class VratiPrijaveKorisnikaSO : PrijavaSOBase
 {
-    private readonly Korisnik korisnik;
+    private Korisnik korisnik;
 
-    public List<Prijava> Rezultat { get; private set; } = [];
+    public List<Prijava> Rezultat { get; private set; }
 
     public VratiPrijaveKorisnikaSO(Korisnik korisnik)
     {
@@ -16,10 +16,10 @@ public class VratiPrijaveKorisnikaSO : PrijavaSOBase
 
     protected override void IzvrsiOperaciju()
     {
-        Rezultat = Repozitorijum.VratiPoUslovu<Prijava>(
-                "[JMBG] = @jmbg AND [Otkazana] = 0", ("@jmbg", korisnik.Gradjanin.JMBG))
-            .Select(Dopuni)
-            .OrderBy(p => p.Trka.DatumVremeStarta)
-            .ToList();
+        Rezultat = broker.VratiAktivnePrijave(korisnik.Gradjanin.JMBG);
+        foreach (Prijava prijava in Rezultat)
+        {
+            IzracunajStartninuIStatus(prijava);
+        }
     }
 }

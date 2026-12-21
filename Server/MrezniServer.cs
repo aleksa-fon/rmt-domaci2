@@ -5,78 +5,106 @@ namespace Server;
 
 public class MrezniServer
 {
-    private Socket? osluskujuciSoket;
-    private readonly List<ClientHandler> klijenti = [];
-    private readonly object brava = new();
+    private Socket osluskujuciSoket;
+    private List<ClientHandler> klijenti = new List<ClientHandler>();
+    private object brava = new object();
 
-    public bool Pokrenut => osluskujuciSoket != null;
+    // Forma se prijavljuje na ovaj događaj i ispisuje poruke u log
+    public event Action<string> NovaPoruka;
 
-    // Observer: forma se pretplaćuje i prikazuje poruke u logu
-    public event Action<string>? NovaPoruka;
+    public bool Pokrenut
+    {
+        get { return osluskujuciSoket != null; }
+    }
 
     public void Pokreni(int port)
     {
-        var soket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        osluskujuciSoket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         try
         {
-            soket.Bind(new IPEndPoint(IPAddress.Any, port));
-            soket.Listen(10);
+            osluskujuciSoket.Bind(new IPEndPoint(IPAddress.Any, port));
+            osluskujuciSoket.Listen(10);
         }
         catch
         {
-            soket.Close();
+            osluskujuciSoket.Close();
+            osluskujuciSoket = null;
             throw;
         }
 
-        osluskujuciSoket = soket;
-        new Thread(() => PrihvatajKlijente(soket)) { IsBackground = true }.Start();
-        NovaPoruka?.Invoke($"Server je pokrenut na portu {port}.");
+        // Prihvatanje klijenata radi u posebnoj niti, da forma ne bi bila blokirana
+        Thread nit = new Thread(PrihvatajKlijente);
+        nit.IsBackground = true;
+        nit.Start();
+
+        Javi("Server je pokrenut na portu " + port + ".");
     }
 
-    private void PrihvatajKlijente(Socket soket)
+    private void PrihvatajKlijente()
     {
         try
         {
             while (true)
             {
-                Socket klijentSoket = soket.Accept();
-                var handler = new ClientHandler(klijentSoket);
+                // Accept čeka dok se neki klijent ne poveže
+                Socket klijentSoket = osluskujuciSoket.Accept();
+
+                ClientHandler handler = new ClientHandler(klijentSoket);
                 handler.Odjavljen += UkloniKlijenta;
-                handler.NovaPoruka += poruka => NovaPoruka?.Invoke(poruka);
+                handler.NovaPoruka += Javi;
 
-                lock (brava) klijenti.Add(handler);
-                NovaPoruka?.Invoke($"Povezan klijent {handler.Adresa}.");
+                lock (brava)
+                {
+                    klijenti.Add(handler);
+                }
+                Javi("Povezan klijent " + handler.Adresa + ".");
 
-                new Thread(handler.Obradi) { IsBackground = true }.Start();
+                // Svaki klijent dobija svoju nit, pa server radi sa više klijenata istovremeno
+                Thread nit = new Thread(handler.Obradi);
+                nit.IsBackground = true;
+                nit.Start();
             }
         }
-        catch (SocketException)
+        catch (Exception)
         {
-            // Accept puca kada Zaustavi() zatvori osluškujući soket
-        }
-        catch (ObjectDisposedException)
-        {
+            // Accept baci izuzetak kada Zaustavi() zatvori soket. To je kraj rada servera.
         }
     }
 
     private void UkloniKlijenta(ClientHandler handler)
     {
-        lock (brava) klijenti.Remove(handler);
-        NovaPoruka?.Invoke($"Odjavljen klijent {handler.Adresa}.");
+        lock (brava)
+        {
+            klijenti.Remove(handler);
+        }
+        Javi("Odjavljen klijent " + handler.Adresa + ".");
     }
 
     public void Zaustavi()
     {
-        osluskujuciSoket?.Close();
+        osluskujuciSoket.Close();
         osluskujuciSoket = null;
 
-        // Kopija, jer handler.Zatvori() preko događaja briše handler iz liste
+        // Pravimo kopiju liste, jer svaki handler pri zatvaranju briše sebe iz originalne liste
         List<ClientHandler> kopija;
-        lock (brava) kopija = [.. klijenti];
+        lock (brava)
+        {
+            kopija = new List<ClientHandler>(klijenti);
+        }
 
-        foreach (var handler in kopija)
+        foreach (ClientHandler handler in kopija)
+        {
             handler.Zatvori();
+        }
 
-        NovaPoruka?.Invoke("Server je zaustavljen.");
+        Javi("Server je zaustavljen.");
+    }
+
+    private void Javi(string poruka)
+    {
+        if (NovaPoruka != null)
+        {
+            NovaPoruka(poruka);
+        }
     }
 }

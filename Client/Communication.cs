@@ -1,74 +1,165 @@
 using System.Net.Sockets;
 using Common.Communication;
+using Common.Domain;
+using Common.Dto;
 
 namespace Client;
 
-// Singleton: cela klijentska aplikacija koristi jednu konekciju ka serveru
-public sealed class Communication
+// Sva komunikacija klijenta sa serverom ide preko ove klase.
+// Singleton: cela aplikacija koristi jednu konekciju ka serveru.
+public class Communication
 {
-    private static readonly Lazy<Communication> instanca = new(() => new Communication());
-    public static Communication Instanca => instanca.Value;
+    private static Communication instance = new Communication();
 
-    private Socket? soket;
-    private JsonNetworkSerializer? serializer;
+    public static Communication Instance
+    {
+        get { return instance; }
+    }
 
-    private Communication() { }
+    private Socket soket;
+    private JsonNetworkSerializer serializer;
 
-    public bool Povezan => serializer != null;
+    // Korisnik koji je prijavljen na ovom klijentu (null ako je gost)
+    public Korisnik PrijavljeniKorisnik { get; private set; }
 
-    // Vraća poruku dobrodošlice sa opcijama
+    public bool Povezan
+    {
+        get { return serializer != null; }
+    }
+
+    private Communication()
+    {
+    }
+
+    // Vraća poruku dobrodošlice i opcije koje je poslao server
     public Response Povezi()
     {
-        if (Povezan)
-            Raskini();
-
-        var noviSoket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         try
         {
-            noviSoket.Connect(Konfiguracija.Adresa, Konfiguracija.Port);
-            soket = noviSoket;
-            serializer = new JsonNetworkSerializer(noviSoket);
+            soket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            soket.Connect(Konfiguracija.Adresa, Konfiguracija.Port);
+            serializer = new JsonNetworkSerializer(soket);
+            PrijavljeniKorisnik = null;
             return serializer.Primi<Response>();
         }
-        catch (Exception ex) when (ex is SocketException or IOException)
+        catch (Exception)
         {
             Prekini();
-            noviSoket.Close();
-            throw new KomunikacijaIzuzetak("Server nije dostupan. Proverite da li je pokrenut.");
+            throw new Exception("Server nije dostupan. Proverite da li je pokrenut.");
         }
     }
 
-    public Response PosaljiZahtev(Request zahtev)
+    // Šalje zahtev i vraća odgovor. Ako je server odbio zahtev, baca izuzetak sa njegovom porukom.
+    private Response Posalji(Operation operacija, object argument)
     {
         if (serializer == null)
-            throw new KomunikacijaIzuzetak("Niste povezani na server.");
+        {
+            throw new Exception("Niste povezani na server.");
+        }
 
+        Response odgovor;
         try
         {
-            serializer.Posalji(zahtev);
-            return serializer.Primi<Response>();
+            serializer.Posalji(new Request(operacija, argument));
+            odgovor = serializer.Primi<Response>();
         }
-        catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
+        catch (Exception)
         {
             Prekini();
-            throw new KomunikacijaIzuzetak("Veza sa serverom je prekinuta.");
+            throw new Exception("Veza sa serverom je prekinuta.");
         }
+
+        if (!odgovor.Uspesno)
+        {
+            throw new Exception(odgovor.Poruka);
+        }
+        return odgovor;
     }
 
-    // Uredno odjavljivanje: server dobija Kraj i zatvara svoju stranu
+    public List<SlobodnaMestaDto> VratiSlobodnaMesta()
+    {
+        Response odgovor = Posalji(Operation.VratiTrke, null);
+        return JsonNetworkSerializer.ProcitajTip<List<SlobodnaMestaDto>>(odgovor.Rezultat);
+    }
+
+    public Prijava KreirajPrijavu(Prijava prijava)
+    {
+        Response odgovor = Posalji(Operation.KreirajPrijavu, prijava);
+        return JsonNetworkSerializer.ProcitajTip<Prijava>(odgovor.Rezultat);
+    }
+
+    public List<Prijava> VratiPrijave(PretragaPrijavaDto pretraga)
+    {
+        Response odgovor = Posalji(Operation.VratiPrijave, pretraga);
+        return JsonNetworkSerializer.ProcitajTip<List<Prijava>>(odgovor.Rezultat);
+    }
+
+    public void Registruj(RegistracijaDto podaci)
+    {
+        Posalji(Operation.Registracija, podaci);
+    }
+
+    public void Login(LoginDto podaci)
+    {
+        Response odgovor = Posalji(Operation.Login, podaci);
+        PrijavljeniKorisnik = JsonNetworkSerializer.ProcitajTip<Korisnik>(odgovor.Rezultat);
+    }
+
+    public void Logout()
+    {
+        Posalji(Operation.Logout, null);
+        PrijavljeniKorisnik = null;
+    }
+
+    public List<Prijava> VratiMojePrijave()
+    {
+        Response odgovor = Posalji(Operation.VratiMojePrijave, null);
+        return JsonNetworkSerializer.ProcitajTip<List<Prijava>>(odgovor.Rezultat);
+    }
+
+    public Prijava IzmeniPrijavu(Prijava izmena)
+    {
+        Response odgovor = Posalji(Operation.IzmeniPrijavu, izmena);
+        return JsonNetworkSerializer.ProcitajTip<Prijava>(odgovor.Rezultat);
+    }
+
+    public void OtkaziPrijavu(int prijavaId)
+    {
+        Posalji(Operation.OtkaziPrijavu, prijavaId);
+    }
+
+    // Uredno odjavljivanje sa servera (kad se zatvori aplikacija)
     public void Raskini()
     {
         if (serializer != null)
         {
-            try { serializer.Posalji(new Request(Operation.Kraj)); } catch { }
+            try
+            {
+                serializer.Posalji(new Request(Operation.Kraj, null));
+            }
+            catch
+            {
+            }
         }
         Prekini();
     }
 
     private void Prekini()
     {
-        try { serializer?.Zatvori(); } catch { }
-        try { soket?.Close(); } catch { }
+        try
+        {
+            if (serializer != null)
+            {
+                serializer.Zatvori();
+            }
+            if (soket != null)
+            {
+                soket.Close();
+            }
+        }
+        catch
+        {
+        }
         serializer = null;
         soket = null;
     }

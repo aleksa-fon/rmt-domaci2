@@ -4,58 +4,55 @@ using System.Text.Json;
 
 namespace Common.Communication;
 
-// Adapter: ostatak aplikacije šalje i prima objekte, a ne bajtove.
-// Svaka poruka je jedna linija JSON-a, pa ReadLine() uvek pročita tačno jednu poruku.
+// Šalje i prima objekte preko soketa.
+// Svaki objekat se pretvori u JSON i pošalje kao jedna linija teksta,
+// pa druga strana sa ReadLine() uvek pročita tačno jednu poruku.
 public class JsonNetworkSerializer
 {
-    private static readonly JsonSerializerOptions opcije = new()
-    {
-        PropertyNameCaseInsensitive = true
-    };
-
-    private readonly NetworkStream tok;
-    private readonly StreamReader citac;
-    private readonly StreamWriter pisac;
+    private NetworkStream tok;
+    private StreamReader citac;
+    private StreamWriter pisac;
 
     public JsonNetworkSerializer(Socket soket)
     {
         tok = new NetworkStream(soket);
         citac = new StreamReader(tok, Encoding.UTF8);
-        pisac = new StreamWriter(tok, new UTF8Encoding(false)) { AutoFlush = true };
+        pisac = new StreamWriter(tok, new UTF8Encoding(false));
+        pisac.AutoFlush = true;
     }
 
     public void Posalji(object poruka)
     {
-        pisac.WriteLine(JsonSerializer.Serialize(poruka, opcije));
+        string json = JsonSerializer.Serialize(poruka);
+        pisac.WriteLine(json);
     }
 
     public T Primi<T>()
     {
-        string? json = citac.ReadLine();
+        string json = citac.ReadLine();
         if (json == null)
+        {
             throw new IOException("Druga strana je zatvorila konekciju.");
-
-        return JsonSerializer.Deserialize<T>(json, opcije)
-            ?? throw new IOException("Primljena je neispravna poruka.");
+        }
+        return JsonSerializer.Deserialize<T>(json);
     }
 
-    // Argument/Rezultat su tipa object, pa posle deserijalizacije
-    // stižu kao JsonElement. Ova metoda ih pretvara u pravi tip.
-    public static T? ProcitajTip<T>(object? objekat)
+    // Argument i Rezultat su tipa object, pa posle prijema stižu kao JsonElement.
+    // Ova metoda ih pretvara u tip koji nam treba, npr. ProcitajTip<Prijava>(zahtev.Argument).
+    public static T ProcitajTip<T>(object objekat)
     {
-        return objekat switch
+        if (objekat == null)
         {
-            null => default,
-            JsonElement element => element.Deserialize<T>(opcije),
-            T vrednost => vrednost,
-            _ => throw new InvalidCastException($"Nije moguće pretvoriti u {typeof(T).Name}.")
-        };
+            return default(T);
+        }
+        JsonElement element = (JsonElement)objekat;
+        return element.Deserialize<T>();
     }
 
     public void Zatvori()
     {
-        citac.Dispose();
-        pisac.Dispose();
-        tok.Dispose();
+        citac.Close();
+        pisac.Close();
+        tok.Close();
     }
 }

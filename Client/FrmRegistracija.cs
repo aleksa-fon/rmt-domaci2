@@ -12,50 +12,69 @@ public partial class FrmRegistracija : Form
 
     private void btnRegistruj_Click(object sender, EventArgs e)
     {
-        string? greska = ValidirajUnos();
-        if (greska != null)
+        if (!ProveriUnos())
         {
-            MessageBox.Show(greska, "Neispravan unos", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
-        var podaci = new RegistracijaDto
-        {
-            Username = txtUsername.Text.Trim(),
-            Password = txtPassword.Text,
-            Ime = txtIme.Text.Trim(),
-            Prezime = txtPrezime.Text.Trim(),
-            JMBG = txtJmbg.Text.Trim(),
-            Email = txtEmail.Text.Trim()
-        };
+        RegistracijaDto podaci = new RegistracijaDto();
+        podaci.Username = txtUsername.Text.Trim();
+        podaci.Password = txtPassword.Text;
+        podaci.Ime = txtIme.Text.Trim();
+        podaci.Prezime = txtPrezime.Text.Trim();
+        podaci.JMBG = txtJmbg.Text.Trim();
+        podaci.Email = txtEmail.Text.Trim();
 
         try
         {
-            ClientController.Instanca.Registruj(podaci);
-            MessageBox.Show("Registracija je uspešna. Sada se možete prijaviti na sistem.", "Uspešna registracija",
-                MessageBoxButtons.OK, MessageBoxIcon.Information);
-            DialogResult = DialogResult.OK;
+            Communication.Instance.Registruj(podaci);
+            MessageBox.Show("Registracija je uspešna. Sada se možete prijaviti na sistem.");
+            Close();
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "Registracija nije uspela", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            if (ex is KomunikacijaIzuzetak)
+            MessageBox.Show(ex.Message, "Registracija nije uspela");
+            if (!Communication.Instance.Povezan)
+            {
                 Close();
+            }
         }
     }
 
-    private string? ValidirajUnos()
+    private bool ProveriUnos()
     {
-        var greske = new List<string>();
+        string greske = "";
 
-        if (txtUsername.Text.Trim().Length < 3) greske.Add("Korisničko ime mora imati najmanje 3 karaktera.");
-        if (txtPassword.Text.Length < 6) greske.Add("Šifra mora imati najmanje 6 karaktera.");
-        if (txtPassword.Text != txtPotvrda.Text) greske.Add("Šifre se ne poklapaju.");
-        if (string.IsNullOrWhiteSpace(txtIme.Text)) greske.Add("Ime je obavezno.");
-        if (string.IsNullOrWhiteSpace(txtPrezime.Text)) greske.Add("Prezime je obavezno.");
-        if (!JmbgValidator.JeValidan(txtJmbg.Text.Trim())) greske.Add("JMBG nije ispravan.");
-        if (!EmailValidator.JeValidan(txtEmail.Text.Trim())) greske.Add("E-mail adresa nije ispravna.");
+        if (txtUsername.Text.Trim().Length < 3)
+        {
+            greske += "Korisničko ime mora imati najmanje 3 karaktera.\n";
+        }
+        if (txtPassword.Text.Length < 6)
+        {
+            greske += "Šifra mora imati najmanje 6 karaktera.\n";
+        }
+        if (txtPassword.Text != txtPotvrda.Text)
+        {
+            greske += "Šifre se ne poklapaju.\n";
+        }
+        if (txtIme.Text.Trim() == "" || txtPrezime.Text.Trim() == "")
+        {
+            greske += "Ime i prezime su obavezni.\n";
+        }
+        if (!JmbgValidator.JeValidan(txtJmbg.Text.Trim()))
+        {
+            greske += "JMBG nije ispravan.\n";
+        }
+        if (!EmailValidator.JeValidan(txtEmail.Text.Trim()))
+        {
+            greske += "E-mail adresa nije ispravna.\n";
+        }
 
-        return greske.Count == 0 ? null : string.Join(Environment.NewLine, greske);
+        if (greske != "")
+        {
+            MessageBox.Show(greske, "Neispravan unos");
+            return false;
+        }
+        return true;
     }
 }

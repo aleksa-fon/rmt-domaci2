@@ -1,14 +1,17 @@
 namespace Common.Communication;
 
+// Zahtev koji klijent šalje serveru: koja operacija i podaci za nju
 public class Request
 {
     public Operation Operacija { get; set; }
-    public object? Argument { get; set; }
+    public object Argument { get; set; }
 
-    // Potreban za deserijalizaciju
-    public Request() { }
+    // Prazan konstruktor je potreban da bi JSON mogao da napravi objekat pri prijemu
+    public Request()
+    {
+    }
 
-    public Request(Operation operacija, object? argument = null)
+    public Request(Operation operacija, object argument)
     {
         Operacija = operacija;
         Argument = argument;

@@ -4,27 +4,23 @@ namespace Server;
 
 public partial class FrmServer : Form
 {
-    private readonly MrezniServer server = new();
+    private MrezniServer server = new MrezniServer();
 
-    public FrmServer()
+    public FrmServer(bool automatskiStart)
     {
         InitializeComponent();
         server.NovaPoruka += DodajULog;
         OsveziDugmad();
+
+        if (automatskiStart)
+        {
+            PokreniServer();
+        }
     }
 
     private void btnPokreni_Click(object sender, EventArgs e)
     {
-        try
-        {
-            server.Pokreni(Konfiguracija.Port);
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show($"Server nije moguće pokrenuti: {ex.Message}", "Greška",
-                MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
-        OsveziDugmad();
+        PokreniServer();
     }
 
     private void btnZaustavi_Click(object sender, EventArgs e)
@@ -36,22 +32,40 @@ public partial class FrmServer : Form
     private void FrmServer_FormClosing(object sender, FormClosingEventArgs e)
     {
         if (server.Pokrenut)
+        {
             server.Zaustavi();
+        }
     }
 
-    // Događaj stiže iz mrežne niti, a kontrole sme da menja samo UI nit
+    private void PokreniServer()
+    {
+        try
+        {
+            server.Pokreni(Konfiguracija.Port);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("Server nije moguće pokrenuti: " + ex.Message);
+        }
+        OsveziDugmad();
+    }
+
+    // Poruke stižu iz drugih niti, a kontrole na formi sme da menja samo glavna (UI) nit.
+    // Zato se poziv preko Invoke prebacuje na glavnu nit.
     private void DodajULog(string poruka)
     {
         if (IsDisposed)
-            return;
-
-        if (InvokeRequired)
         {
-            BeginInvoke(() => DodajULog(poruka));
             return;
         }
 
-        lstLog.Items.Add($"[{DateTime.Now:HH:mm:ss}] {poruka}");
+        if (InvokeRequired)
+        {
+            BeginInvoke(new Action(() => DodajULog(poruka)));
+            return;
+        }
+
+        lstLog.Items.Add(DateTime.Now.ToString("HH:mm:ss") + "  " + poruka);
         lstLog.TopIndex = lstLog.Items.Count - 1;
     }
 
@@ -59,8 +73,14 @@ public partial class FrmServer : Form
     {
         btnPokreni.Enabled = !server.Pokrenut;
         btnZaustavi.Enabled = server.Pokrenut;
-        lblStatus.Text = server.Pokrenut
-            ? $"Server radi na portu {Konfiguracija.Port}"
-            : "Server nije pokrenut";
+
+        if (server.Pokrenut)
+        {
+            lblStatus.Text = "Server radi na portu " + Konfiguracija.Port;
+        }
+        else
+        {
+            lblStatus.Text = "Server nije pokrenut";
+        }
     }
 }

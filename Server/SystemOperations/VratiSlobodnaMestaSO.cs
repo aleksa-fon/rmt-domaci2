@@ -1,30 +1,24 @@
 using Common.Domain;
 using Common.Dto;
-using Server.Rules;
 
 namespace Server.SystemOperations;
 
 public class VratiSlobodnaMestaSO : SystemOperationBase
 {
-    public List<SlobodnaMestaDto> Rezultat { get; private set; } = [];
+    public List<SlobodnaMestaDto> Rezultat { get; private set; }
 
     protected override void IzvrsiOperaciju()
     {
-        DateTime sada = DateTime.Now;
-        List<Prijava> aktivne = Repozitorijum.VratiPoUslovu<Prijava>("[Otkazana] = 0");
+        Rezultat = new List<SlobodnaMestaDto>();
 
-        Rezultat = Repozitorijum.VratiSve<Trka>()
-            .OrderBy(t => t.DatumVremeStarta)
-            .Select(t => new SlobodnaMestaDto
-            {
-                Trka = t,
-                SlobodnaMesta = t.BrojMesta - BrojZauzetih(aktivne, t, Paket.Obican),
-                SlobodnaVipMesta = t.BrojVipMesta - BrojZauzetih(aktivne, t, Paket.VIP),
-                PrijaveOtvorene = PravilaTrke.PrijaveOtvorene(t, sada)
-            })
-            .ToList();
+        foreach (Trka trka in broker.VratiTrke())
+        {
+            SlobodnaMestaDto mesta = new SlobodnaMestaDto();
+            mesta.Trka = trka;
+            mesta.SlobodnaMesta = trka.BrojMesta - broker.BrojAktivnihPrijava(trka.TrkaId, Paket.Obican);
+            mesta.SlobodnaVipMesta = trka.BrojVipMesta - broker.BrojAktivnihPrijava(trka.TrkaId, Paket.VIP);
+            mesta.PrijaveOtvorene = Pravila.PrijaveOtvorene(trka);
+            Rezultat.Add(mesta);
+        }
     }
-
-    private static int BrojZauzetih(List<Prijava> prijave, Trka trka, Paket paket)
-        => prijave.Count(p => p.Trka.TrkaId == trka.TrkaId && p.Paket == paket);
 }

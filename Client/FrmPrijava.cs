@@ -6,134 +6,151 @@ namespace Client;
 
 public partial class FrmPrijava : Form
 {
-    private readonly Korisnik? korisnik = ClientController.Instanca.PrijavljeniKorisnik;
+    private Korisnik korisnik;
 
     public FrmPrijava()
     {
         InitializeComponent();
 
+        korisnik = Communication.Instance.PrijavljeniKorisnik;
+
         if (korisnik != null)
-            PrilagodiZaKorisnika();
+        {
+            // Prijavljeni korisnik ne unosi lične podatke, pa tu grupu sakrivamo
+            int pomeraj = grpTrka.Top - grpLicniPodaci.Top;
+            grpLicniPodaci.Visible = false;
+            grpTrka.Top -= pomeraj;
+            btnPrijavi.Top -= pomeraj;
+            btnOdustani.Top -= pomeraj;
+            Height -= pomeraj;
+            Text = "Prijava na trku - " + korisnik.Username;
+        }
         else
-            SakrijIzborPaketa();
-    }
-
-    // VIP paket mogu da izaberu samo registrovani korisnici
-    private void SakrijIzborPaketa()
-    {
-        int visinaReda = cmbPaket.Top - cmbMajica.Top;
-        lblPaket.Visible = false;
-        cmbPaket.Visible = false;
-        grpTrka.Height -= visinaReda;
-        btnPrijavi.Top -= visinaReda;
-        btnOdustani.Top -= visinaReda;
-        ClientSize = new Size(ClientSize.Width, ClientSize.Height - visinaReda);
-    }
-
-    // Prijavljeni korisnik unosi samo trku i veličinu majice
-    private void PrilagodiZaKorisnika()
-    {
-        int pomeraj = grpTrka.Top - grpLicniPodaci.Top;
-        grpLicniPodaci.Visible = false;
-        grpTrka.Top -= pomeraj;
-        btnPrijavi.Top -= pomeraj;
-        btnOdustani.Top -= pomeraj;
-        ClientSize = new Size(ClientSize.Width, ClientSize.Height - pomeraj);
-        Text = $"Prijava na trku - {korisnik!.Username}";
+        {
+            // Gost ne može da bira VIP paket, pa sakrivamo izbor paketa
+            int visinaReda = cmbPaket.Top - cmbMajica.Top;
+            lblPaket.Visible = false;
+            cmbPaket.Visible = false;
+            grpTrka.Height -= visinaReda;
+            btnPrijavi.Top -= visinaReda;
+            btnOdustani.Top -= visinaReda;
+            Height -= visinaReda;
+        }
     }
 
     private void FrmPrijava_Load(object sender, EventArgs e)
     {
         try
         {
-            List<SlobodnaMestaDto> otvorene = ClientController.Instanca.VratiSlobodnaMesta()
-                .Where(m => m.PrijaveOtvorene)
-                .ToList();
+            // U listi trka su samo one za koje su prijave još otvorene
+            List<SlobodnaMestaDto> otvorene = new List<SlobodnaMestaDto>();
+            foreach (SlobodnaMestaDto m in Communication.Instance.VratiSlobodnaMesta())
+            {
+                if (m.PrijaveOtvorene)
+                {
+                    otvorene.Add(m);
+                }
+            }
 
             if (otvorene.Count == 0)
             {
-                MessageBox.Show("Prijave za sve trke su zatvorene.", "Obaveštenje",
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show("Prijave za sve trke su zatvorene.");
                 Close();
                 return;
             }
 
             cmbTrka.DataSource = otvorene;
-            cmbMajica.DataSource = Enum.GetValues<VelicinaMajice>();
-
-            cmbPaket.DisplayMember = "Naziv";
-            cmbPaket.ValueMember = "Vrednost";
-            cmbPaket.DataSource = Enum.GetValues<Paket>()
-                .Select(p => new { Vrednost = p, Naziv = Prikaz.NazivPaketa(p) })
-                .ToList();
+            cmbMajica.DataSource = Enum.GetValues(typeof(VelicinaMajice));
+            cmbPaket.Items.Add("Običan");
+            cmbPaket.Items.Add("VIP");
+            cmbPaket.SelectedIndex = 0;
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "Greška", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(ex.Message, "Greška");
             Close();
         }
     }
 
     private void btnPrijavi_Click(object sender, EventArgs e)
     {
-        string? greska = ValidirajUnos();
-        if (greska != null)
+        if (!ProveriUnos())
         {
-            MessageBox.Show(greska, "Neispravan unos", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
+        SlobodnaMestaDto izabrana = (SlobodnaMestaDto)cmbTrka.SelectedItem;
+
+        Prijava prijava = new Prijava();
+        prijava.Trka = izabrana.Trka;
+        prijava.VelicinaMajice = (VelicinaMajice)cmbMajica.SelectedItem;
+        prijava.Paket = (Paket)cmbPaket.SelectedIndex;   // 0 = Obican, 1 = VIP
+
         // Za prijavljenog korisnika server sam popunjava lične podatke
-        var prijava = new Prijava
+        if (korisnik == null)
         {
-            Gradjanin = korisnik != null ? korisnik.Gradjanin : new Gradjanin
-            {
-                Ime = txtIme.Text.Trim(),
-                Prezime = txtPrezime.Text.Trim(),
-                JMBG = txtJmbg.Text.Trim()
-            },
-            Email = korisnik != null ? korisnik.Email : txtEmail.Text.Trim(),
-            Trka = ((SlobodnaMestaDto)cmbTrka.SelectedItem!).Trka,
-            VelicinaMajice = (VelicinaMajice)cmbMajica.SelectedItem!,
-            Paket = korisnik != null ? (Paket)cmbPaket.SelectedValue! : Paket.Obican
-        };
+            prijava.Gradjanin = new Gradjanin();
+            prijava.Gradjanin.Ime = txtIme.Text.Trim();
+            prijava.Gradjanin.Prezime = txtPrezime.Text.Trim();
+            prijava.Gradjanin.JMBG = txtJmbg.Text.Trim();
+            prijava.Email = txtEmail.Text.Trim();
+        }
 
         try
         {
-            Prijava kreirana = ClientController.Instanca.KreirajPrijavu(prijava);
+            Prijava kreirana = Communication.Instance.KreirajPrijavu(prijava);
             string putanja = PotvrdaPrijave.Sacuvaj(kreirana);
 
-            MessageBox.Show(
-                $"Prijava je uspešno kreirana.\nStartni broj: {kreirana.StartniBroj}\n" +
-                $"Startni paket: {Prikaz.NazivPaketa(kreirana.Paket)}\n\n" +
-                $"Potvrda o prijavi je sačuvana u fajlu:\n{putanja}",
-                "Uspešna prijava", MessageBoxButtons.OK, MessageBoxIcon.Information);
-
-            DialogResult = DialogResult.OK;
+            MessageBox.Show("Prijava je uspešno kreirana.\n" +
+                            "Startni broj: " + kreirana.StartniBroj + "\n\n" +
+                            "Potvrda je sačuvana u fajlu:\n" + putanja, "Uspešna prijava");
+            Close();
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "Prijava nije uspela", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            if (ex is KomunikacijaIzuzetak)
+            MessageBox.Show(ex.Message, "Prijava nije uspela");
+            if (!Communication.Instance.Povezan)
+            {
                 Close();
+            }
         }
     }
 
-    // Brza provera na klijentu; server svejedno proverava sve
-    private string? ValidirajUnos()
+    // Provera na klijentu, da korisnik odmah vidi grešku. Server svejedno proverava sve.
+    private bool ProveriUnos()
     {
-        var greske = new List<string>();
+        string greske = "";
 
         if (korisnik == null)
         {
-            if (string.IsNullOrWhiteSpace(txtIme.Text)) greske.Add("Ime je obavezno.");
-            if (string.IsNullOrWhiteSpace(txtPrezime.Text)) greske.Add("Prezime je obavezno.");
-            if (!JmbgValidator.JeValidan(txtJmbg.Text.Trim())) greske.Add("JMBG nije ispravan.");
-            if (!EmailValidator.JeValidan(txtEmail.Text.Trim())) greske.Add("E-mail adresa nije ispravna.");
+            if (txtIme.Text.Trim() == "")
+            {
+                greske += "Ime je obavezno.\n";
+            }
+            if (txtPrezime.Text.Trim() == "")
+            {
+                greske += "Prezime je obavezno.\n";
+            }
+            if (!JmbgValidator.JeValidan(txtJmbg.Text.Trim()))
+            {
+                greske += "JMBG nije ispravan.\n";
+            }
+            if (!EmailValidator.JeValidan(txtEmail.Text.Trim()))
+            {
+                greske += "E-mail adresa nije ispravna.\n";
+            }
         }
-        if (cmbTrka.SelectedItem == null) greske.Add("Izaberite trku.");
-        if (cmbMajica.SelectedItem == null) greske.Add("Izaberite veličinu majice.");
 
-        return greske.Count == 0 ? null : string.Join(Environment.NewLine, greske);
+        if (cmbTrka.SelectedItem == null)
+        {
+            greske += "Izaberite trku.\n";
+        }
+
+        if (greske != "")
+        {
+            MessageBox.Show(greske, "Neispravan unos");
+            return false;
+        }
+        return true;
     }
 }

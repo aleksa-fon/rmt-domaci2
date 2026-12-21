@@ -5,16 +5,16 @@ namespace Server.SystemOperations;
 
 public class KreirajPrijavuSO : PrijavaSOBase
 {
-    private readonly Prijava zahtev;
-    private readonly Korisnik? korisnik;
-    private Gradjanin gradjanin = null!;
-    private string email = "";
-    private Trka trka = null!;
+    private Prijava zahtev;
+    private Korisnik korisnik;   // null ako se prijavljuje gost
 
-    public Prijava Rezultat { get; private set; } = null!;
+    private Gradjanin gradjanin;
+    private string email;
+    private Trka trka;
 
-    // korisnik je null kada se prijavljuje gost
-    public KreirajPrijavuSO(Prijava zahtev, Korisnik? korisnik)
+    public Prijava Rezultat { get; private set; }
+
+    public KreirajPrijavuSO(Prijava zahtev, Korisnik korisnik)
     {
         this.zahtev = zahtev;
         this.korisnik = korisnik;
@@ -24,52 +24,50 @@ public class KreirajPrijavuSO : PrijavaSOBase
     {
         if (korisnik != null)
         {
-            // Prijavljeni korisnik unosi samo trku i majicu, a ostali podaci se uzimaju sa naloga
-            gradjanin = UcitajGradjanina(korisnik.Gradjanin.JMBG);
+            // Prijavljeni korisnik unosi samo trku, majicu i paket. Ostalo uzimamo sa naloga.
+            gradjanin = korisnik.Gradjanin;
             email = korisnik.Email;
         }
         else
         {
-            gradjanin = ProveraIdentiteta.Proveri(Repozitorijum,
-                zahtev.Gradjanin.JMBG, zahtev.Gradjanin.Ime, zahtev.Gradjanin.Prezime);
+            gradjanin = ProveriIdentitet(zahtev.Gradjanin.JMBG, zahtev.Gradjanin.Ime, zahtev.Gradjanin.Prezime);
 
             if (!EmailValidator.JeValidan(zahtev.Email))
+            {
                 throw new PoslovniIzuzetak("E-mail adresa nije ispravna.");
-
+            }
             email = zahtev.Email.Trim();
+
+            if (zahtev.Paket == Paket.VIP)
+            {
+                throw new PoslovniIzuzetak("VIP paket je dostupan samo registrovanim korisnicima.");
+            }
         }
-
-        if (!Enum.IsDefined(zahtev.VelicinaMajice))
-            throw new PoslovniIzuzetak("Izaberite veličinu majice.");
-
-        if (!Enum.IsDefined(zahtev.Paket))
-            throw new PoslovniIzuzetak("Izaberite startni paket.");
-
-        if (zahtev.Paket == Paket.VIP && korisnik == null)
-            throw new PoslovniIzuzetak("VIP startni paket je dostupan samo registrovanim korisnicima.");
 
         trka = UcitajTrku(zahtev.Trka.TrkaId);
         ProveriRok(trka);
         ProveriSlobodnoMesto(trka, zahtev.Paket);
-        ProveriJednuPrijavuPoDanu(gradjanin.JMBG, trka);
+        ProveriJednuPrijavuPoDanu(gradjanin.JMBG, trka, 0);
     }
 
     protected override void IzvrsiOperaciju()
     {
-        var prijava = new Prijava
-        {
-            Trka = trka,
-            Gradjanin = gradjanin,
-            Email = email,
-            VelicinaMajice = zahtev.VelicinaMajice,
-            Paket = zahtev.Paket,
-            StartniBroj = SledeciStartniBroj(trka),
-            DatumPrijave = DateTime.Now,
-            Otkazana = false,
-            KorisnikId = korisnik?.KorisnikId
-        };
+        Prijava prijava = new Prijava();
+        prijava.Trka = trka;
+        prijava.Gradjanin = gradjanin;
+        prijava.Email = email;
+        prijava.VelicinaMajice = zahtev.VelicinaMajice;
+        prijava.Paket = zahtev.Paket;
+        prijava.StartniBroj = broker.SledeciStartniBroj(trka.TrkaId);
+        prijava.DatumPrijave = DateTime.Now;
 
-        prijava.PrijavaId = (int)Repozitorijum.Dodaj(prijava);
-        Rezultat = Dopuni(prijava);
+        if (korisnik != null)
+        {
+            prijava.KorisnikId = korisnik.KorisnikId;
+        }
+
+        prijava.PrijavaId = broker.SacuvajPrijavu(prijava);
+        IzracunajStartninuIStatus(prijava);
+        Rezultat = prijava;
     }
 }

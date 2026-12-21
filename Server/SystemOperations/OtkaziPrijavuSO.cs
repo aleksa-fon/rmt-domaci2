@@ -2,12 +2,10 @@ using Common.Domain;
 
 namespace Server.SystemOperations;
 
-// Prijava se ne briše, već se označava kao otkazana i time oslobađa mesto
 public class OtkaziPrijavuSO : PrijavaSOBase
 {
-    private readonly int prijavaId;
-    private readonly Korisnik korisnik;
-    private Prijava prijava = null!;
+    private int prijavaId;
+    private Korisnik korisnik;
 
     public OtkaziPrijavuSO(int prijavaId, Korisnik korisnik)
     {
@@ -17,13 +15,17 @@ public class OtkaziPrijavuSO : PrijavaSOBase
 
     protected override void Validiraj()
     {
-        prijava = UcitajPrijavuKorisnika(prijavaId, korisnik);
-        ProveriRokZaIzmenu(UcitajTrku(prijava.Trka.TrkaId));
+        Prijava prijava = UcitajPrijavuKorisnika(prijavaId, korisnik);
+
+        if (!Pravila.PrijaveOtvorene(prijava.Trka))
+        {
+            throw new PoslovniIzuzetak("Prijava se može otkazati najkasnije 48h pre starta.");
+        }
     }
 
     protected override void IzvrsiOperaciju()
     {
-        prijava.Otkazana = true;
-        Repozitorijum.Izmeni(prijava);
+        // Prijava ostaje u bazi kao otkazana, a mesto se oslobađa
+        broker.OtkaziPrijavu(prijavaId);
     }
 }

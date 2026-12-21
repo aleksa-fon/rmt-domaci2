@@ -9,21 +9,30 @@ public partial class FrmGlavna : Form
         InitializeComponent();
     }
 
-    private void FrmGlavna_Load(object sender, EventArgs e) => Povezi();
+    private void FrmGlavna_Load(object sender, EventArgs e)
+    {
+        Povezi();
+    }
 
-    private void btnPovezi_Click(object sender, EventArgs e) => Povezi();
+    private void btnPovezi_Click(object sender, EventArgs e)
+    {
+        Povezi();
+    }
 
     private void FrmGlavna_FormClosing(object sender, FormClosingEventArgs e)
     {
-        ClientController.Instanca.Raskini();
+        Communication.Instance.Raskini();
     }
 
     private void Povezi()
     {
         try
         {
-            var (poruka, opcije) = ClientController.Instanca.Povezi();
-            lblPoruka.Text = poruka;
+            Response odgovor = Communication.Instance.Povezi();
+            lblPoruka.Text = odgovor.Poruka;
+
+            // Meni pravimo od opcija koje je poslao server
+            List<string> opcije = JsonNetworkSerializer.ProcitajTip<List<string>>(odgovor.Rezultat);
             PrikaziOpcije(opcije);
         }
         catch (Exception ex)
@@ -32,28 +41,28 @@ public partial class FrmGlavna : Form
         }
     }
 
-    // Meni se pravi od opcija koje je poslao server
+    // Za svaku opciju pravi po jedno dugme
     private void PrikaziOpcije(List<string> opcije)
     {
         flpOpcije.Controls.Clear();
         foreach (string opcija in opcije)
         {
-            var dugme = new Button
-            {
-                Text = opcija,
-                Tag = opcija,
-                Size = new Size(280, 36),
-                UseVisualStyleBackColor = true
-            };
+            Button dugme = new Button();
+            dugme.Text = opcija;
+            dugme.Size = new Size(280, 36);
             dugme.Click += Opcija_Click;
             flpOpcije.Controls.Add(dugme);
         }
         btnPovezi.Visible = false;
 
-        var korisnik = ClientController.Instanca.PrijavljeniKorisnik;
-        lblKorisnik.Text = korisnik == null
-            ? "Niste prijavljeni na sistem."
-            : $"Prijavljeni ste kao {korisnik.Username} ({korisnik.Gradjanin}).";
+        if (Communication.Instance.PrijavljeniKorisnik == null)
+        {
+            lblKorisnik.Text = "Niste prijavljeni na sistem.";
+        }
+        else
+        {
+            lblKorisnik.Text = "Prijavljeni ste kao " + Communication.Instance.PrijavljeniKorisnik.Username + ".";
+        }
     }
 
     private void PrikaziPrekid(string poruka)
@@ -64,70 +73,60 @@ public partial class FrmGlavna : Form
         btnPovezi.Visible = true;
     }
 
-    private void Opcija_Click(object? sender, EventArgs e)
+    private void Opcija_Click(object sender, EventArgs e)
     {
-        if (sender is not Button { Tag: string opcija })
-            return;
+        Button dugme = (Button)sender;
 
         try
         {
-            IzvrsiOpciju(opcija);
+            IzvrsiOpciju(dugme.Text);
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "Greška", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(ex.Message, "Greška");
         }
 
-        // Veza je mogla da pukne dok je bila otvorena neka druga forma
-        if (!ClientController.Instanca.Povezan)
+        // Ako je veza pukla dok je bila otvorena neka forma
+        if (!Communication.Instance.Povezan)
+        {
             PrikaziPrekid("Veza sa serverom je prekinuta.");
+        }
     }
 
     private void IzvrsiOpciju(string opcija)
     {
-        switch (opcija)
+        if (opcija == Opcije.SlobodnaMesta)
         {
-            case Opcije.SlobodnaMesta:
-                using (var forma = new FrmSlobodnaMesta())
-                    forma.ShowDialog(this);
-                break;
-
-            case Opcije.PrijavaNaTrku:
-                using (var forma = new FrmPrijava())
-                    forma.ShowDialog(this);
-                break;
-
-            case Opcije.PregledPrijava:
-                using (var forma = new FrmPregledPrijava())
-                    forma.ShowDialog(this);
-                break;
-
-            case Opcije.MojePrijave:
-                using (var forma = new FrmPregledPrijava(mojePrijave: true))
-                    forma.ShowDialog(this);
-                break;
-
-            case Opcije.Registracija:
-                using (var forma = new FrmRegistracija())
-                    forma.ShowDialog(this);
-                break;
-
-            case Opcije.Login:
-                using (var forma = new FrmLogin())
-                {
-                    if (forma.ShowDialog(this) == DialogResult.OK)
-                        PrikaziOpcije(forma.Opcije);
-                }
-                break;
-
-            case Opcije.Logout:
-                PrikaziOpcije(ClientController.Instanca.Logout());
-                break;
-
-            default:
-                MessageBox.Show($"Opcija \"{opcija}\" još nije dostupna.", "Obaveštenje",
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
-                break;
+            new FrmSlobodnaMesta().ShowDialog();
+        }
+        else if (opcija == Opcije.PrijavaNaTrku)
+        {
+            new FrmPrijava().ShowDialog();
+        }
+        else if (opcija == Opcije.PregledPrijava)
+        {
+            new FrmPregledPrijava(false).ShowDialog();
+        }
+        else if (opcija == Opcije.MojePrijave)
+        {
+            new FrmPregledPrijava(true).ShowDialog();
+        }
+        else if (opcija == Opcije.Registracija)
+        {
+            new FrmRegistracija().ShowDialog();
+        }
+        else if (opcija == Opcije.Login)
+        {
+            FrmLogin forma = new FrmLogin();
+            if (forma.ShowDialog() == DialogResult.OK)
+            {
+                PrikaziOpcije(Opcije.ZaKorisnika());
+            }
+        }
+        else if (opcija == Opcije.Logout)
+        {
+            Communication.Instance.Logout();
+            PrikaziOpcije(Opcije.ZaGosta());
         }
     }
 }

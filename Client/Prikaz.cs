@@ -2,16 +2,28 @@ using Common.Domain;
 
 namespace Client;
 
-// Tekstovi za prikaz enum vrednosti korisniku
+// Tekstovi koje vidi korisnik
 public static class Prikaz
 {
-    public static string NazivPaketa(Paket paket) => paket == Paket.VIP ? "VIP" : "Običan";
-
-    public static string NazivStatusa(StatusPrijave status) => status switch
+    public static string NazivPaketa(Paket paket)
     {
-        StatusPrijave.UObradi => "U obradi",
-        StatusPrijave.Zakljucana => "Zaključana",
-        StatusPrijave.Zavrsena => "Završena",
-        _ => status.ToString()
-    };
+        if (paket == Paket.VIP)
+        {
+            return "VIP";
+        }
+        return "Običan";
+    }
+
+    public static string NazivStatusa(StatusPrijave status)
+    {
+        switch (status)
+        {
+            case StatusPrijave.UObradi:
+                return "U obradi";
+            case StatusPrijave.Zakljucana:
+                return "Zaključana";
+            default:
+                return "Završena";
+        }
+    }
 }

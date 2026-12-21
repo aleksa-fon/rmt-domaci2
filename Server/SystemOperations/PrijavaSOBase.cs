@@ -1,106 +1,82 @@
 using Common.Domain;
-using Server.Rules;
 
 namespace Server.SystemOperations;
 
-// Zajedničke provere za sve operacije nad prijavama (kreiranje, izmena, otkazivanje, pregled)
+// Provere koje koristi više operacija nad prijavama (kreiranje, izmena, otkazivanje...)
 public abstract class PrijavaSOBase : SystemOperationBase
 {
-    private readonly IPraviloStartnine praviloStartnine;
-
-    protected PrijavaSOBase() : this(new PraviloStartninePoStarosti()) { }
-
-    protected PrijavaSOBase(IPraviloStartnine praviloStartnine)
-    {
-        this.praviloStartnine = praviloStartnine;
-    }
-
     protected Trka UcitajTrku(int trkaId)
-        => Repozitorijum.VratiPoId<Trka>(trkaId)
-           ?? throw new PoslovniIzuzetak("Izabrana trka ne postoji.");
-
-    protected Gradjanin UcitajGradjanina(string jmbg)
-        => Repozitorijum.VratiPoId<Gradjanin>(jmbg)
-           ?? throw new PoslovniIzuzetak("Građanin sa unetim JMBG-om ne postoji u bazi građana.");
-
-    protected static void ProveriRok(Trka trka)
     {
-        if (!PravilaTrke.PrijaveOtvorene(trka, DateTime.Now))
-            throw new PoslovniIzuzetak(
-                $"Prijave za trku \"{trka.Naziv}\" su zatvorene (rok je 48h pre starta).");
+        Trka trka = broker.VratiTrku(trkaId);
+        if (trka == null)
+        {
+            throw new PoslovniIzuzetak("Izabrana trka ne postoji.");
+        }
+        return trka;
     }
 
-    protected static void ProveriRokZaIzmenu(Trka trka)
+    protected void ProveriRok(Trka trka)
     {
-        if (!PravilaTrke.PrijaveOtvorene(trka, DateTime.Now))
-            throw new PoslovniIzuzetak(
-                $"Prijava za trku \"{trka.Naziv}\" se može izmeniti ili otkazati najkasnije 48h pre starta.");
-    }
-
-    // Korisnik sme da menja samo svoje aktivne prijave
-    protected Prijava UcitajPrijavuKorisnika(int prijavaId, Korisnik korisnik)
-    {
-        Prijava prijava = Repozitorijum.VratiPoId<Prijava>(prijavaId)
-            ?? throw new PoslovniIzuzetak("Prijava ne postoji.");
-
-        if (prijava.Gradjanin.JMBG != korisnik.Gradjanin.JMBG)
-            throw new PoslovniIzuzetak("Prijava ne pripada prijavljenom korisniku.");
-
-        if (prijava.Otkazana)
-            throw new PoslovniIzuzetak("Prijava je već otkazana.");
-
-        return prijava;
+        if (!Pravila.PrijaveOtvorene(trka))
+        {
+            throw new PoslovniIzuzetak("Prijave za trku \"" + trka.Naziv + "\" su zatvorene (rok je 48h pre starta).");
+        }
     }
 
     protected void ProveriSlobodnoMesto(Trka trka, Paket paket)
     {
-        int zauzeto = Repozitorijum.VratiPoUslovu<Prijava>(
-            "[TrkaId] = @trka AND [Paket] = @paket AND [Otkazana] = 0",
-            ("@trka", trka.TrkaId), ("@paket", paket.ToString())).Count;
+        int zauzeto = broker.BrojAktivnihPrijava(trka.TrkaId, paket);
 
-        int kapacitet = paket == Paket.VIP ? trka.BrojVipMesta : trka.BrojMesta;
-
-        if (zauzeto >= kapacitet)
-            throw new PoslovniIzuzetak(paket == Paket.VIP
-                ? $"Nema slobodnih VIP mesta za trku \"{trka.Naziv}\"."
-                : $"Nema slobodnih mesta za trku \"{trka.Naziv}\".");
-    }
-
-    // Polumaraton i trka na 10 km su istog dana, pa je dozvoljena prijava samo za jednu od njih
-    protected void ProveriJednuPrijavuPoDanu(string jmbg, Trka trka, int? osimPrijave = null)
-    {
-        List<Prijava> aktivne = Repozitorijum.VratiPoUslovu<Prijava>(
-            "[JMBG] = @jmbg AND [Otkazana] = 0", ("@jmbg", jmbg));
-
-        foreach (Prijava postojeca in aktivne)
+        if (paket == Paket.VIP && zauzeto >= trka.BrojVipMesta)
         {
-            if (postojeca.PrijavaId == osimPrijave)
-                continue;
-
-            Trka postojecaTrka = UcitajTrku(postojeca.Trka.TrkaId);
-            if (postojecaTrka.DatumVremeStarta.Date == trka.DatumVremeStarta.Date)
-                throw new PoslovniIzuzetak(
-                    $"Već postoji prijava za trku \"{postojecaTrka.Naziv}\" istog dana. " +
-                    "Dozvoljena je jedna prijava po danu.");
+            throw new PoslovniIzuzetak("Nema slobodnih VIP mesta za trku \"" + trka.Naziv + "\".");
+        }
+        if (paket == Paket.Obican && zauzeto >= trka.BrojMesta)
+        {
+            throw new PoslovniIzuzetak("Nema slobodnih mesta za trku \"" + trka.Naziv + "\".");
         }
     }
 
-    // Startni brojevi se ne koriste ponovo, ni posle otkazivanja
-    protected int SledeciStartniBroj(Trka trka)
+    // Polumaraton i trka na 10 km su istog dana, pa se može prijaviti samo za jednu od njih.
+    // preskociPrijavuId se koristi kod izmene: prijava koja se menja se ne računa.
+    protected void ProveriJednuPrijavuPoDanu(string jmbg, Trka trka, int preskociPrijavuId)
     {
-        List<Prijava> prijave = Repozitorijum.VratiPoUslovu<Prijava>(
-            "[TrkaId] = @trka", ("@trka", trka.TrkaId));
+        List<Prijava> postojece = broker.VratiAktivnePrijave(jmbg);
 
-        return prijave.Count == 0 ? 1 : prijave.Max(p => p.StartniBroj) + 1;
+        foreach (Prijava postojeca in postojece)
+        {
+            if (postojeca.PrijavaId == preskociPrijavuId)
+            {
+                continue;
+            }
+
+            if (postojeca.Trka.DatumVremeStarta.Date == trka.DatumVremeStarta.Date)
+            {
+                throw new PoslovniIzuzetak("Već postoji prijava za trku \"" + postojeca.Trka.Naziv +
+                                           "\" istog dana. Dozvoljena je jedna prijava po danu.");
+            }
+        }
     }
 
-    // Popunjava podatke koji se ne čuvaju u tabeli Prijava, pre slanja klijentu
-    protected Prijava Dopuni(Prijava prijava)
+    // Korisnik sme da menja i otkazuje samo svoje prijave
+    protected Prijava UcitajPrijavuKorisnika(int prijavaId, Korisnik korisnik)
     {
-        prijava.Trka = UcitajTrku(prijava.Trka.TrkaId);
-        prijava.Gradjanin = UcitajGradjanina(prijava.Gradjanin.JMBG);
-        prijava.PlacaStartninu = praviloStartnine.PlacaStartninu(prijava.Gradjanin, prijava.Trka);
-        prijava.Status = PravilaTrke.OdrediStatus(prijava.Trka, DateTime.Now);
+        Prijava prijava = broker.VratiPrijavu(prijavaId);
+        if (prijava == null || prijava.Otkazana)
+        {
+            throw new PoslovniIzuzetak("Prijava ne postoji ili je već otkazana.");
+        }
+        if (prijava.Gradjanin.JMBG != korisnik.Gradjanin.JMBG)
+        {
+            throw new PoslovniIzuzetak("Prijava ne pripada prijavljenom korisniku.");
+        }
         return prijava;
+    }
+
+    // Startnina i status se ne čuvaju u bazi, već se računaju pre slanja klijentu
+    protected void IzracunajStartninuIStatus(Prijava prijava)
+    {
+        prijava.PlacaStartninu = Pravila.PlacaStartninu(prijava.Gradjanin.JMBG, prijava.Trka);
+        prijava.Status = Pravila.OdrediStatus(prijava.Trka);
     }
 }

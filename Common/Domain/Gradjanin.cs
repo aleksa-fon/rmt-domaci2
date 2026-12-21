@@ -1,31 +1,13 @@
-using System.Data;
-using System.Text.Json.Serialization;
-
 namespace Common.Domain;
 
-public class Gradjanin : IEntity
+public class Gradjanin
 {
-    public string JMBG { get; set; } = "";
-    public string Ime { get; set; } = "";
-    public string Prezime { get; set; } = "";
+    public string JMBG { get; set; }
+    public string Ime { get; set; }
+    public string Prezime { get; set; }
 
-    [JsonIgnore] public string TableName => "Gradjanin";
-    [JsonIgnore] public string IdColumn => "JMBG";
-    [JsonIgnore] public object IdValue => JMBG;
-
-    public Dictionary<string, object?> GetValues() => new()
+    public override string ToString()
     {
-        ["JMBG"] = JMBG,
-        ["Ime"] = Ime,
-        ["Prezime"] = Prezime
-    };
-
-    public void Map(IDataReader reader)
-    {
-        JMBG = (string)reader["JMBG"];
-        Ime = (string)reader["Ime"];
-        Prezime = (string)reader["Prezime"];
+        return Ime + " " + Prezime;
     }
-
-    public override string ToString() => $"{Ime} {Prezime}";
 }

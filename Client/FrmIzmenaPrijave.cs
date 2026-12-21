@@ -1,73 +1,82 @@
 using Common.Domain;
+using Common.Dto;
 
 namespace Client;
 
 public partial class FrmIzmenaPrijave : Form
 {
-    private readonly Prijava prijava;
+    private Prijava prijava;
 
     public FrmIzmenaPrijave(Prijava prijava)
     {
         InitializeComponent();
         this.prijava = prijava;
-        Text = $"Izmena prijave - startni broj {prijava.StartniBroj}";
+        Text = "Izmena prijave - startni broj " + prijava.StartniBroj;
     }
 
     private void FrmIzmenaPrijave_Load(object sender, EventArgs e)
     {
         try
         {
-            List<Trka> trke = ClientController.Instanca.VratiSlobodnaMesta()
-                .Where(m => m.PrijaveOtvorene)
-                .Select(m => m.Trka)
-                .ToList();
-
+            // Nudimo samo trke za koje su prijave još otvorene
+            List<Trka> trke = new List<Trka>();
+            foreach (SlobodnaMestaDto m in Communication.Instance.VratiSlobodnaMesta())
+            {
+                if (m.PrijaveOtvorene)
+                {
+                    trke.Add(m.Trka);
+                }
+            }
             cmbTrka.DataSource = trke;
-            cmbTrka.SelectedItem = trke.FirstOrDefault(t => t.TrkaId == prijava.Trka.TrkaId);
+            cmbMajica.DataSource = Enum.GetValues(typeof(VelicinaMajice));
 
-            cmbMajica.DataSource = Enum.GetValues<VelicinaMajice>();
+            // Unapred izaberemo trenutnu trku i majicu
+            for (int i = 0; i < trke.Count; i++)
+            {
+                if (trke[i].TrkaId == prijava.Trka.TrkaId)
+                {
+                    cmbTrka.SelectedIndex = i;
+                }
+            }
             cmbMajica.SelectedItem = prijava.VelicinaMajice;
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "Greška", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(ex.Message, "Greška");
             Close();
         }
     }
 
     private void btnSacuvaj_Click(object sender, EventArgs e)
     {
-        if (cmbTrka.SelectedItem is not Trka trka || cmbMajica.SelectedItem is not VelicinaMajice majica)
+        if (cmbTrka.SelectedItem == null)
         {
-            MessageBox.Show("Izaberite trku i veličinu majice.", "Neispravan unos",
-                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show("Izaberite trku.");
             return;
         }
 
-        var izmena = new Prijava
-        {
-            PrijavaId = prijava.PrijavaId,
-            Trka = trka,
-            VelicinaMajice = majica
-        };
+        Prijava izmena = new Prijava();
+        izmena.PrijavaId = prijava.PrijavaId;
+        izmena.Trka = (Trka)cmbTrka.SelectedItem;
+        izmena.VelicinaMajice = (VelicinaMajice)cmbMajica.SelectedItem;
 
         try
         {
-            Prijava izmenjena = ClientController.Instanca.IzmeniPrijavu(izmena);
+            Prijava izmenjena = Communication.Instance.IzmeniPrijavu(izmena);
             string putanja = PotvrdaPrijave.Sacuvaj(izmenjena);
 
-            MessageBox.Show(
-                $"Prijava je uspešno izmenjena.\nStartni broj: {izmenjena.StartniBroj}\n\n" +
-                $"Nova potvrda o prijavi je sačuvana u fajlu:\n{putanja}",
-                "Uspešna izmena", MessageBoxButtons.OK, MessageBoxIcon.Information);
-
+            MessageBox.Show("Prijava je uspešno izmenjena.\n" +
+                            "Startni broj: " + izmenjena.StartniBroj + "\n\n" +
+                            "Nova potvrda je sačuvana u fajlu:\n" + putanja, "Uspešna izmena");
             DialogResult = DialogResult.OK;
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "Izmena nije uspela", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            if (ex is KomunikacijaIzuzetak)
+            MessageBox.Show(ex.Message, "Izmena nije uspela");
+            if (!Communication.Instance.Povezan)
+            {
                 Close();
+            }
         }
     }
 }

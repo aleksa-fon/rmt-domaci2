@@ -2,16 +2,16 @@ using Common.Domain;
 
 namespace Server.SystemOperations;
 
-// Menja se trka i/ili veličina majice. Važe ista pravila kao kod prijave.
+// Izmena trke i/ili veličine majice. Važe ista pravila kao kod prijave.
 public class IzmeniPrijavuSO : PrijavaSOBase
 {
-    private readonly Prijava izmena;
-    private readonly Korisnik korisnik;
-    private Prijava postojeca = null!;
-    private Trka novaTrka = null!;
-    private bool promenjenaTrka;
+    private Prijava izmena;
+    private Korisnik korisnik;
 
-    public Prijava Rezultat { get; private set; } = null!;
+    private Prijava postojeca;
+    private Trka novaTrka;
+
+    public Prijava Rezultat { get; private set; }
 
     public IzmeniPrijavuSO(Prijava izmena, Korisnik korisnik)
     {
@@ -23,20 +23,20 @@ public class IzmeniPrijavuSO : PrijavaSOBase
     {
         postojeca = UcitajPrijavuKorisnika(izmena.PrijavaId, korisnik);
 
-        if (!Enum.IsDefined(izmena.VelicinaMajice))
-            throw new PoslovniIzuzetak("Izaberite veličinu majice.");
-
-        Trka staraTrka = UcitajTrku(postojeca.Trka.TrkaId);
-        ProveriRokZaIzmenu(staraTrka);
+        // Prijava se može menjati najkasnije 48h pre starta trke na koju je prijavljen
+        if (!Pravila.PrijaveOtvorene(postojeca.Trka))
+        {
+            throw new PoslovniIzuzetak("Prijava se može izmeniti najkasnije 48h pre starta.");
+        }
 
         novaTrka = UcitajTrku(izmena.Trka.TrkaId);
-        promenjenaTrka = novaTrka.TrkaId != staraTrka.TrkaId;
 
-        if (promenjenaTrka)
+        if (novaTrka.TrkaId != postojeca.Trka.TrkaId)
         {
+            // Za novu trku važe ista pravila kao kod nove prijave
             ProveriRok(novaTrka);
             ProveriSlobodnoMesto(novaTrka, postojeca.Paket);
-            ProveriJednuPrijavuPoDanu(postojeca.Gradjanin.JMBG, novaTrka, osimPrijave: postojeca.PrijavaId);
+            ProveriJednuPrijavuPoDanu(postojeca.Gradjanin.JMBG, novaTrka, postojeca.PrijavaId);
         }
         else if (izmena.VelicinaMajice == postojeca.VelicinaMajice)
         {
@@ -46,14 +46,17 @@ public class IzmeniPrijavuSO : PrijavaSOBase
 
     protected override void IzvrsiOperaciju()
     {
-        if (promenjenaTrka)
+        if (novaTrka.TrkaId != postojeca.Trka.TrkaId)
         {
+            // Na novoj trci prijava dobija novi startni broj
             postojeca.Trka = novaTrka;
-            postojeca.StartniBroj = SledeciStartniBroj(novaTrka);
+            postojeca.StartniBroj = broker.SledeciStartniBroj(novaTrka.TrkaId);
         }
 
         postojeca.VelicinaMajice = izmena.VelicinaMajice;
-        Repozitorijum.Izmeni(postojeca);
-        Rezultat = Dopuni(postojeca);
+        broker.IzmeniPrijavu(postojeca);
+
+        IzracunajStartninuIStatus(postojeca);
+        Rezultat = postojeca;
     }
 }

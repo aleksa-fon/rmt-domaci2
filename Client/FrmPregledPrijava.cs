@@ -4,54 +4,51 @@ using Common.Validation;
 
 namespace Client;
 
+// Ista forma služi za dve stvari:
+// - gost pretražuje prijave po JMBG-u i e-mailu
+// - prijavljeni korisnik vidi svoje prijave i može da ih menja i otkazuje
 public partial class FrmPregledPrijava : Form
 {
-    private readonly bool mojePrijave;
-    private List<Prijava> prijave = [];
+    private bool mojePrijave;
+    private List<Prijava> prijave = new List<Prijava>();
 
-    // mojePrijave = true: prijavljeni korisnik vidi svoje prijave bez pretrage
-    public FrmPregledPrijava(bool mojePrijave = false)
+    public FrmPregledPrijava(bool mojePrijave)
     {
         InitializeComponent();
         this.mojePrijave = mojePrijave;
 
-        if (mojePrijave)
-            PrilagodiZaKorisnika();
-        else
-            dgvPrijave.Height = btnIzmeni.Bottom - dgvPrijave.Top;
-    }
+        dgvPrijave.Columns.Add("StartniBroj", "Startni broj");
+        dgvPrijave.Columns.Add("Trka", "Trka");
+        dgvPrijave.Columns.Add("Start", "Start");
+        dgvPrijave.Columns.Add("Majica", "Majica");
+        dgvPrijave.Columns.Add("Paket", "Paket");
+        dgvPrijave.Columns.Add("DatumPrijave", "Datum prijave");
+        dgvPrijave.Columns.Add("Startnina", "Startnina");
+        dgvPrijave.Columns.Add("Status", "Status");
 
-    private void PrilagodiZaKorisnika()
-    {
-        int pomeraj = dgvPrijave.Top - grpPretraga.Top;
-        grpPretraga.Visible = false;
-        AcceptButton = null;
-        dgvPrijave.Top -= pomeraj;
-        dgvPrijave.Height += pomeraj;
-        btnIzmeni.Visible = true;
-        btnOtkazi.Visible = true;
-        Text = "Moje prijave";
+        if (mojePrijave)
+        {
+            // Korisnik ne pretražuje, pa sakrivamo pretragu i prikazujemo dugmad
+            int pomeraj = dgvPrijave.Top - grpPretraga.Top;
+            grpPretraga.Visible = false;
+            AcceptButton = null;
+            dgvPrijave.Top -= pomeraj;
+            dgvPrijave.Height += pomeraj;
+            btnIzmeni.Visible = true;
+            btnOtkazi.Visible = true;
+            Text = "Moje prijave";
+        }
+        else
+        {
+            dgvPrijave.Height = btnIzmeni.Bottom - dgvPrijave.Top;
+        }
     }
 
     private void FrmPregledPrijava_Load(object sender, EventArgs e)
     {
         if (mojePrijave)
+        {
             UcitajMojePrijave();
-        else
-            ActiveControl = txtJmbg;
-    }
-
-    private void UcitajMojePrijave()
-    {
-        try
-        {
-            PrikaziPrijave(ClientController.Instanca.VratiMojePrijave());
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(ex.Message, "Greška", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            if (ex is KomunikacijaIzuzetak)
-                Close();
         }
     }
 
@@ -62,111 +59,130 @@ public partial class FrmPregledPrijava : Form
 
         if (!JmbgValidator.JeValidan(jmbg) || !EmailValidator.JeValidan(email))
         {
-            MessageBox.Show("Unesite ispravan JMBG i e-mail adresu.", "Neispravan unos",
-                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show("Unesite ispravan JMBG i e-mail adresu.", "Neispravan unos");
             return;
         }
 
         try
         {
-            List<Prijava> prijave = ClientController.Instanca.VratiPrijave(
-                new PretragaPrijavaDto { JMBG = jmbg, Email = email });
+            PretragaPrijavaDto pretraga = new PretragaPrijavaDto();
+            pretraga.JMBG = jmbg;
+            pretraga.Email = email;
 
-            PrikaziPrijave(prijave);
+            PrikaziPrijave(Communication.Instance.VratiPrijave(pretraga));
 
             if (prijave.Count == 0)
-                MessageBox.Show("Nema prijava za unete podatke.", "Obaveštenje",
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+            {
+                MessageBox.Show("Nema prijava za unete podatke.");
+            }
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "Greška", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            if (ex is KomunikacijaIzuzetak)
-                Close();
+            PrikaziGresku(ex);
         }
     }
 
-    private void PrikaziPrijave(List<Prijava> prijave)
+    private void UcitajMojePrijave()
     {
-        this.prijave = prijave;
-        dgvPrijave.DataSource = prijave
-            .Select(p => new
-            {
-                StartniBroj = p.StartniBroj,
-                Trka = p.Trka.Naziv,
-                Start = p.Trka.DatumVremeStarta.ToString("dd.MM.yyyy. HH:mm"),
-                Majica = p.VelicinaMajice.ToString(),
-                Paket = Prikaz.NazivPaketa(p.Paket),
-                DatumPrijave = p.DatumPrijave.ToString("dd.MM.yyyy. HH:mm"),
-                Startnina = p.PlacaStartninu ? "Plaća" : "Ne plaća",
-                Status = Prikaz.NazivStatusa(p.Status)
-            })
-            .ToList();
+        try
+        {
+            PrikaziPrijave(Communication.Instance.VratiMojePrijave());
+        }
+        catch (Exception ex)
+        {
+            PrikaziGresku(ex);
+        }
+    }
 
-        dgvPrijave.Columns["StartniBroj"]!.HeaderText = "Startni broj";
-        dgvPrijave.Columns["DatumPrijave"]!.HeaderText = "Datum prijave";
+    private void PrikaziPrijave(List<Prijava> lista)
+    {
+        prijave = lista;
+        dgvPrijave.Rows.Clear();
+
+        foreach (Prijava p in prijave)
+        {
+            string startnina = p.PlacaStartninu ? "Plaća" : "Ne plaća";
+            dgvPrijave.Rows.Add(
+                p.StartniBroj,
+                p.Trka.Naziv,
+                p.Trka.DatumVremeStarta.ToString("dd.MM.yyyy. HH:mm"),
+                p.VelicinaMajice.ToString(),
+                Prikaz.NazivPaketa(p.Paket),
+                p.DatumPrijave.ToString("dd.MM.yyyy. HH:mm"),
+                startnina,
+                Prikaz.NazivStatusa(p.Status));
+        }
     }
 
     private void btnIzmeni_Click(object sender, EventArgs e)
     {
-        Prijava? izabrana = IzabranaPrijava();
-        if (izabrana == null || !MozeDaSeMenja(izabrana))
+        Prijava izabrana = IzabranaPrijava();
+        if (izabrana == null)
+        {
             return;
+        }
 
-        using var forma = new FrmIzmenaPrijave(izabrana);
-        if (forma.ShowDialog(this) == DialogResult.OK)
+        FrmIzmenaPrijave forma = new FrmIzmenaPrijave(izabrana);
+        if (forma.ShowDialog() == DialogResult.OK)
+        {
             UcitajMojePrijave();
+        }
     }
 
     private void btnOtkazi_Click(object sender, EventArgs e)
     {
-        Prijava? izabrana = IzabranaPrijava();
-        if (izabrana == null || !MozeDaSeMenja(izabrana))
+        Prijava izabrana = IzabranaPrijava();
+        if (izabrana == null)
+        {
             return;
+        }
 
-        var potvrda = MessageBox.Show(
-            $"Da li sigurno želite da otkažete prijavu za trku \"{izabrana.Trka.Naziv}\" " +
-            $"(startni broj {izabrana.StartniBroj})?",
-            "Otkazivanje prijave", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+        DialogResult odgovor = MessageBox.Show(
+            "Da li sigurno želite da otkažete prijavu za trku " + izabrana.Trka.Naziv + "?",
+            "Otkazivanje prijave", MessageBoxButtons.YesNo);
 
-        if (potvrda != DialogResult.Yes)
+        if (odgovor != DialogResult.Yes)
+        {
             return;
+        }
 
         try
         {
-            ClientController.Instanca.OtkaziPrijavu(izabrana.PrijavaId);
-            MessageBox.Show("Prijava je otkazana.", "Otkazivanje prijave",
-                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            Communication.Instance.OtkaziPrijavu(izabrana.PrijavaId);
+            MessageBox.Show("Prijava je otkazana.");
             UcitajMojePrijave();
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "Otkazivanje nije uspelo", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            if (ex is KomunikacijaIzuzetak)
-                Close();
+            PrikaziGresku(ex);
         }
     }
 
-    private Prijava? IzabranaPrijava()
+    // Vraća prijavu iz izabranog reda tabele
+    private Prijava IzabranaPrijava()
     {
-        int indeks = dgvPrijave.CurrentRow?.Index ?? -1;
-        if (indeks < 0 || indeks >= prijave.Count)
+        if (dgvPrijave.CurrentRow == null)
         {
-            MessageBox.Show("Izaberite prijavu iz tabele.", "Obaveštenje",
-                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show("Izaberite prijavu iz tabele.");
             return null;
         }
-        return prijave[indeks];
+
+        Prijava prijava = prijave[dgvPrijave.CurrentRow.Index];
+
+        if (prijava.Status != StatusPrijave.UObradi)
+        {
+            MessageBox.Show("Prijava se može izmeniti ili otkazati najkasnije 48h pre starta.");
+            return null;
+        }
+        return prijava;
     }
 
-    // Brza provera na klijentu; server svejedno proverava rok
-    private bool MozeDaSeMenja(Prijava prijava)
+    private void PrikaziGresku(Exception ex)
     {
-        if (prijava.Status == StatusPrijave.UObradi)
-            return true;
-
-        MessageBox.Show("Prijava se može izmeniti ili otkazati najkasnije 48h pre starta trke.",
-            "Obaveštenje", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        return false;
+        MessageBox.Show(ex.Message, "Greška");
+        if (!Communication.Instance.Povezan)
+        {
+            Close();
+        }
     }
 }

@@ -4,9 +4,6 @@ namespace Client;
 
 public partial class FrmLogin : Form
 {
-    // Opcije menija koje je server poslao posle uspešne prijave
-    public List<string> Opcije { get; private set; } = [];
-
     public FrmLogin()
     {
         InitializeComponent();
@@ -14,28 +11,29 @@ public partial class FrmLogin : Form
 
     private void btnPrijavi_Click(object sender, EventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(txtUsername.Text) || txtPassword.Text.Length == 0)
+        if (txtUsername.Text.Trim() == "" || txtPassword.Text == "")
         {
-            MessageBox.Show("Unesite korisničko ime i šifru.", "Neispravan unos",
-                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show("Unesite korisničko ime i šifru.");
             return;
         }
 
+        LoginDto podaci = new LoginDto();
+        podaci.Username = txtUsername.Text.Trim();
+        podaci.Password = txtPassword.Text;
+
         try
         {
-            Opcije = ClientController.Instanca.Login(new LoginDto
-            {
-                Username = txtUsername.Text.Trim(),
-                Password = txtPassword.Text
-            });
+            Communication.Instance.Login(podaci);
             DialogResult = DialogResult.OK;
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "Prijavljivanje nije uspelo", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(ex.Message, "Prijavljivanje nije uspelo");
             txtPassword.Clear();
-            if (ex is KomunikacijaIzuzetak)
+            if (!Communication.Instance.Povezan)
+            {
                 Close();
+            }
         }
     }
 }
